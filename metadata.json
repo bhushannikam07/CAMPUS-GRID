@@ -1,0 +1,6 @@
+{
+  "name": "CampusGrid",
+  "description": "Smart campus space utilization, thermal zone energy optimization, and predictive maintenance platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
