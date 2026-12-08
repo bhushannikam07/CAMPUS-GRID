@@ -82,3 +82,11 @@ npm run dev
 # Build production bundle
 npm run build
 ```
+
+---
+
+## Deploying to Vercel
+1. Connect the public GitHub repository to Vercel (default **Vite** build command `npm run build`, output directory `dist`).
+2. `vercel.json` and `api/index.ts` automatically route `/api/*` endpoints through the Express serverless adapter, while `localStorage` persistence keeps schedule edits and maintenance tickets synchronized across reloads.
+3. Add `GEMINI_API_KEY` in **Vercel Project Settings → Environment Variables** to enable live AI root-cause diagnosis and executive decision briefs.
+

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import { createApp } from '../server.ts';
+import { createApp } from '../server/app.ts';
+import type { BriefContextSummary } from '../server/geminiClient.ts';
 
 async function withServer(
   run: (baseUrl: string) => Promise<void>,
@@ -16,18 +17,26 @@ async function withServer(
         preventiveMeasure: 'Enable weekly automated check.',
         estimatedDowntimeMinutes: 30,
       }),
-      brief: async (snapshot, focusArea) => ({
-        executiveSummary: `Brief for ${focusArea} across ${snapshot.rooms.length} rooms.`,
-        topPriorities: [
-          {
-            area: 'Energy',
-            finding: 'Idle zones detected.',
-            action: 'Consolidate morning classes.',
-            expectedImpact: `${snapshot.lastOptimization.estimatedDailyKwhSaved} kWh/day`,
-          },
-        ],
-        sustainabilityNote: 'Reduces daily HVAC consumption.',
-      }),
+      brief: async (contextInput, focusArea) => {
+        const kwh =
+          'lastOptimization' in contextInput
+            ? contextInput.lastOptimization.estimatedDailyKwhSaved
+            : contextInput.estimatedDailyKwhSaved;
+        const roomsCount =
+          'rooms' in contextInput ? contextInput.rooms.length : contextInput.totalRooms;
+        return {
+          executiveSummary: `Brief for ${focusArea} across ${roomsCount} rooms.`,
+          topPriorities: [
+            {
+              area: 'Energy',
+              finding: 'Idle zones detected.',
+              action: 'Consolidate morning classes.',
+              expectedImpact: `${kwh} kWh/day`,
+            },
+          ],
+          sustainabilityNote: 'Reduces daily HVAC consumption.',
+        };
+      },
     },
   });
 
@@ -59,7 +68,6 @@ test('GET /api/health returns ok and security headers', async () => {
 
 test('POST /api/campus/sessions validates capacity and prevents double-booking', async () => {
   await withServer(async (baseUrl) => {
-    // Valid creation in free slot
     const okRes = await fetch(`${baseUrl}/api/campus/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -75,7 +83,6 @@ test('POST /api/campus/sessions validates capacity and prevents double-booking',
     });
     assert.equal(okRes.status, 201);
 
-    // Double-booking conflict on same room and slot
     const conflictRes = await fetch(`${baseUrl}/api/campus/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -91,7 +98,6 @@ test('POST /api/campus/sessions validates capacity and prevents double-booking',
     });
     assert.equal(conflictRes.status, 409);
 
-    // Capacity exceeded (24-seat room with 100 students)
     const capRes = await fetch(`${baseUrl}/api/campus/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -137,7 +143,7 @@ test('POST /api/campus/optimize applies reassignments and /reset restores baseli
   });
 });
 
-test('Maintenance creation, status update, and AI routes enforce validation and rate limiting', async () => {
+test('Maintenance creation, status update, stateless AI context, and rate limiting', async () => {
   await withServer(async (baseUrl) => {
     const createRes = await fetch(`${baseUrl}/api/campus/maintenance`, {
       method: 'POST',
@@ -165,12 +171,36 @@ test('Maintenance creation, status update, and AI routes enforce validation and 
     });
     assert.equal(patchRes.status, 200);
 
-    const diagRes = await fetch(`${baseUrl}/api/ai/diagnose`, {
+    // Stateless inline asset diagnosis (simulating client-only created ticket on serverless cold start)
+    const inlineDiagRes = await fetch(`${baseUrl}/api/ai/diagnose`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ assetId: created.asset.id }),
+      body: JSON.stringify({
+        assetId: 'mnt-client-only',
+        asset: {
+          id: 'mnt-client-only',
+          assetCode: 'PUMP-77',
+          assetName: 'Client Synced Glycol Pump',
+          building: 'Innovation Hub',
+          hvacZone: 'HUB-Z1',
+          category: 'HVAC',
+          thermalDriftC: 4.5,
+          powerAnomalyPct: 22,
+          impactedClassHours24h: 6,
+          criticalityWeight: 4,
+          status: 'Open',
+          lastReadingAt: new Date().toISOString(),
+          priorityScore: 72,
+          severity: 'Critical',
+          recommendedAction: 'Inspect valve.',
+        },
+      }),
     });
-    assert.equal(diagRes.status, 200);
+    assert.equal(inlineDiagRes.status, 200);
+    const inlineDiagBody = (await inlineDiagRes.json()) as {
+      diagnosis: { rootCauseSummary: string };
+    };
+    assert.ok(inlineDiagBody.diagnosis.rootCauseSummary.includes('PUMP-77'));
 
     const missingDiag = await fetch(`${baseUrl}/api/ai/diagnose`, {
       method: 'POST',
@@ -179,13 +209,27 @@ test('Maintenance creation, status update, and AI routes enforce validation and 
     });
     assert.equal(missingDiag.status, 404);
 
-    // Verify AI rate limiter triggers 429 after 12 requests/minute
+    // Stateless brief contextSummary test + rate-limiter verification
+    const contextSummary: BriefContextSummary = {
+      totalRooms: 10,
+      totalSessions: 12,
+      baselineSeatUtilizationPct: 54.2,
+      optimizedSeatUtilizationPct: 78.9,
+      consolidatedZoneSlots: 3,
+      estimatedDailyKwhSaved: 88.4,
+      estimatedDailyCostSaved: 14.14,
+      estimatedDailyCo2KgSaved: 36.2,
+      openCriticalAssets: [],
+      warningAssetCount: 2,
+      reassignmentsCount: 4,
+    };
+
     let hit429 = false;
     for (let i = 0; i < 12; i++) {
       const briefRes = await fetch(`${baseUrl}/api/ai/brief`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ focusArea: 'energy' }),
+        body: JSON.stringify({ focusArea: 'energy', contextSummary }),
       });
       if (briefRes.status === 429) {
         hit429 = true;

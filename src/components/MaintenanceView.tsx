@@ -89,7 +89,7 @@ export function MaintenanceView({
     setDiagLoadingId(asset.id);
     setDiagError(null);
     try {
-      const res = await requestAiDiagnosis(asset.id);
+      const res = await requestAiDiagnosis(asset.id, asset);
       setDiagnoses((prev) => ({ ...prev, [asset.id]: res.diagnosis }));
       onStatusMessage(`Generated root-cause diagnosis for ${asset.assetCode}.`);
     } catch (err) {

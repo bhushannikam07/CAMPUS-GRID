@@ -69,7 +69,7 @@ export function OverviewView({ snapshot, onNavigate }: OverviewViewProps) {
     setBriefLoading(true);
     setBriefError(null);
     try {
-      const res = await requestAiBrief(focusArea);
+      const res = await requestAiBrief(focusArea, snapshot);
       setBrief(res.brief);
     } catch (err) {
       setBriefError(err instanceof Error ? err.message : 'Unable to generate AI brief.');
